@@ -136,7 +136,7 @@ def match_park(venue_name: str) -> tuple[str, dict]:
 
 # ── Statcast leaderboard for batters ──────────────────────────────────────────
 
-def get_statcast_batter_stats(year: int) -> pd.DataFrame:
+def get_statcast_batter_stats(year: int, min_bbe: int = 5) -> pd.DataFrame:
     """
     Fetch Statcast batting leaderboard for the given season.
     Returns DataFrame with exit_velocity_avg, launch_angle_avg,
@@ -144,7 +144,7 @@ def get_statcast_batter_stats(year: int) -> pd.DataFrame:
     """
     if pb is None:
         raise RuntimeError("pybaseball not installed.")
-    df = pb.statcast_batter_exitvelo_barrels(year, minBBE=20)
+    df = pb.statcast_batter_exitvelo_barrels(year, minBBE=min_bbe)
     return df
 
 
@@ -166,10 +166,10 @@ def get_recent_batter_statcast(player_id: int, days: int = 30) -> pd.DataFrame:
 
 # ── Pitcher stats ─────────────────────────────────────────────────────────────
 
-def get_statcast_pitcher_stats(year: int) -> pd.DataFrame:
+def get_statcast_pitcher_stats(year: int, min_bbe: int = 5) -> pd.DataFrame:
     if pb is None:
         raise RuntimeError("pybaseball not installed.")
-    df = pb.statcast_pitcher_exitvelo_barrels(year, minBBE=20)
+    df = pb.statcast_pitcher_exitvelo_barrels(year, minBBE=min_bbe)
     return df
 
 

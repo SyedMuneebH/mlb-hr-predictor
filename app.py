@@ -99,24 +99,32 @@ if analyze_btn:
     # ── 2. Statcast season leaderboards (one call each) ───────────────────────
     progress.progress(0.05, text="Loading Statcast batter leaderboard…")
     try:
-        batter_lb  = df_mod.get_statcast_batter_stats(season_year)
-        batter_idx = (
-            batter_lb.set_index("player_id")
-            if "player_id" in batter_lb.columns
-            else batter_lb
-        )
+        batter_lb = df_mod.get_statcast_batter_stats(season_year, min_bbe=5)
+        if "player_id" not in batter_lb.columns:
+            raise RuntimeError("player_id column missing from batter leaderboard")
+        # Load prior year as fallback for players with few at-bats this season
+        try:
+            prior_lb = df_mod.get_statcast_batter_stats(season_year - 1, min_bbe=20)
+            if "player_id" in prior_lb.columns:
+                batter_lb = pd.concat([batter_lb, prior_lb]).drop_duplicates(
+                    subset="player_id", keep="first"
+                )
+        except Exception:
+            pass
+        batter_idx = batter_lb.set_index("player_id")
+        batter_idx.index = batter_idx.index.astype(int)
     except Exception as e:
         st.error(f"Statcast batter leaderboard failed: {e}")
         st.stop()
 
     progress.progress(0.10, text="Loading Statcast pitcher leaderboard…")
     try:
-        pitcher_lb  = df_mod.get_statcast_pitcher_stats(season_year)
-        pitcher_idx = (
-            pitcher_lb.set_index("player_id")
-            if "player_id" in pitcher_lb.columns
-            else pd.DataFrame()
-        )
+        pitcher_lb = df_mod.get_statcast_pitcher_stats(season_year, min_bbe=5)
+        if "player_id" in pitcher_lb.columns:
+            pitcher_idx = pitcher_lb.set_index("player_id")
+            pitcher_idx.index = pitcher_idx.index.astype(int)
+        else:
+            pitcher_idx = pd.DataFrame()
     except Exception as e:
         pitcher_idx = pd.DataFrame()
         warn_log.append(f"Pitcher leaderboard unavailable: {e}")
@@ -140,24 +148,36 @@ if analyze_btn:
         """0.0 (tough) → 1.0 (very hittable). Defaults to 0.5 if unknown."""
         if pitcher_idx.empty or pitcher_id is None:
             return 0.50
-        if pitcher_id not in pitcher_idx.index:
+        try:
+            pid = int(pitcher_id)
+        except (TypeError, ValueError):
             return 0.50
-        row = pitcher_idx.loc[pitcher_id]
-        ev  = float(row.get("exit_velocity_avg",  88.5) or 88.5)
-        brl = float(row.get("barrel_batted_rate",  7.0) or 7.0)
+        if pid not in pitcher_idx.index:
+            return 0.50
+        row = pitcher_idx.loc[pid]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[0]
+        ev  = float(row.get("avg_hit_speed",  88.5) or 88.5)
+        brl = float(row.get("brl_percent",     7.0) or 7.0)
         return round(
             scorer._norm(ev, 86.0, 93.0) * 0.5 + scorer._norm(brl, 3.0, 14.0) * 0.5, 4
         )
 
     def batter_stats(player_id: int) -> tuple[float, float, float, float]:
         """Returns (exit_vel, launch_angle, barrel_pct, hard_hit_pct)."""
-        if player_id in batter_idx.index:
-            r = batter_idx.loc[player_id]
+        try:
+            pid = int(player_id)
+        except (TypeError, ValueError):
+            return 87.0, 10.0, 4.0, 34.0
+        if pid in batter_idx.index:
+            r = batter_idx.loc[pid]
+            if isinstance(r, pd.DataFrame):  # duplicate player_id rows
+                r = r.iloc[0]
             return (
-                float(r.get("exit_velocity_avg",  88.0) or 88.0),
-                float(r.get("launch_angle_avg",   12.0) or 12.0),
-                float(r.get("barrel_batted_rate",  5.0) or 5.0),
-                float(r.get("hard_hit_percent",   38.0) or 38.0),
+                float(r.get("avg_hit_speed",  88.0) or 88.0),
+                float(r.get("avg_hit_angle",  12.0) or 12.0),
+                float(r.get("brl_percent",     5.0) or 5.0),
+                float(r.get("ev95percent",    38.0) or 38.0),
             )
         return 87.0, 10.0, 4.0, 34.0   # below-average defaults
 
@@ -347,7 +367,7 @@ if st.session_state.results:
                     margin=dict(t=30, b=10, l=10, r=10),
                     paper_bgcolor="rgba(0,0,0,0)",
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, use_container_width=True, key=f"gauge_{rank}")
 
     st.divider()
 
