@@ -1,0 +1,22 @@
+TODO:
+1. project structure:
+mlb-hr-predictor/
+├── models/
+│   ├── __init__.py
+│   ├── batter.py       # BatterStats dataclass
+│   ├── game.py         # GameInfo dataclass
+│   └── weather.py      # WeatherData dataclass
+├── repositories/
+│   ├── __init__.py
+│   └── statcast.py     # all pybaseball calls
+├── services/
+│   ├── __init__.py
+│   ├── scorer.py       # scoring logic
+│   └── weather.py      # OWM API calls
+└── app.py              # Streamlit UI only
+
+2. make models to replace DICT python does, have methods return modeldata ie WeatherData
+
+3. create test data
+
+4. deploy
