@@ -134,7 +134,149 @@ def match_park(venue_name: str) -> tuple[str, dict]:
     return venue_name, DEFAULT_PARK
 
 
-# ── Statcast leaderboard for batters ──────────────────────────────────────────
+# ── Statcast pitcher arsenal (pitch mix %) ───────────────────────────────────
+
+def get_pitcher_arsenal_stats(year: int) -> pd.DataFrame:
+    """
+    Fetch each pitcher's pitch-type usage % for the given season.
+    Returns a DataFrame with player_id, pitch_type, and pitch_usage columns.
+    """
+    if pb is None:
+        raise RuntimeError("pybaseball not installed.")
+    try:
+        return pb.statcast_pitcher_arsenal_stats(year, minPA=5)
+    except Exception:
+        return pd.DataFrame()
+
+
+# ── Statcast batter arsenal — last N days (pitch-type specific metrics) ───────
+
+def get_batter_arsenal_stats_recent(year: int) -> pd.DataFrame:
+    """
+    Batter stats broken down by pitch type for the given season.
+    Returns hard_hit_percent and woba per (player_id, pitch_type).
+    Note: pybaseball only exposes season-level pitch-type splits, not rolling windows.
+    """
+    if pb is None:
+        raise RuntimeError("pybaseball not installed.")
+    try:
+        return pb.statcast_batter_pitch_arsenal(year, minPA=3)
+    except Exception:
+        return pd.DataFrame()
+
+
+def build_pitch_mix_barrel(
+    batter_id: int,
+    pitcher_arsenal: dict[str, float],
+    batter_arsenal_idx: pd.DataFrame,
+) -> float:
+    """
+    Compute a pitch-mix-weighted barrel % for a batter vs a specific pitcher.
+
+    pitcher_arsenal: {pitch_type: usage_pct, …}  (usage_pct values sum ~1.0)
+    batter_arsenal_idx: full batter arsenal DataFrame indexed by player_id (multi)
+
+    Returns weighted barrel %, or -1.0 if data is unavailable.
+    """
+    if batter_arsenal_idx is None or batter_arsenal_idx.empty:
+        return -1.0
+    if not pitcher_arsenal:
+        return -1.0
+
+    try:
+        bid = int(batter_id)
+    except (TypeError, ValueError):
+        return -1.0
+
+    # Filter rows for this batter
+    if bid not in batter_arsenal_idx.index:
+        return -1.0
+    batter_rows = batter_arsenal_idx.loc[[bid]]
+    if batter_rows.empty:
+        return -1.0
+
+    # Build pitch_type → hard_hit_percent lookup for this batter
+    # (barrel% by pitch type is not available via pybaseball; hard_hit_percent
+    #  is the best available per-pitch-type power proxy)
+    pt_hh: dict[str, float] = {}
+    for _, row in batter_rows.iterrows():
+        pt = str(row.get("pitch_type", "")).upper()
+        hh = row.get("hard_hit_percent", None)
+        if pt and hh is not None:
+            pt_hh[pt] = float(hh)
+
+    if not pt_hh:
+        return -1.0
+
+    # Weighted average hard-hit % across pitcher's pitch mix
+    total_w  = 0.0
+    weighted = 0.0
+    for pt, usage in pitcher_arsenal.items():
+        pt = pt.upper()
+        if pt in pt_hh:
+            weighted += usage * pt_hh[pt]
+            total_w  += usage
+
+    if total_w < 0.10:   # not enough pitch-type overlap
+        return -1.0
+
+    # Return weighted hard-hit % (0–100 scale, consistent with Hard Hit % elsewhere)
+    return round(weighted / total_w, 4)
+
+
+# ── Pitcher HR stats from MLB Stats API ───────────────────────────────────────
+
+def get_pitcher_hr_stats(pitcher_id: int, year: int) -> dict:
+    """
+    Fetch season pitching stats (HR allowed, IP) from the free MLB Stats API.
+    Returns {"hr_allowed": int, "ip": float} or defaults on failure.
+    """
+    try:
+        resp = requests.get(
+            f"{MLB_STATS_API}/people/{pitcher_id}/stats",
+            params={
+                "stats": "season",
+                "group": "pitching",
+                "season": year,
+                "gameType": "R",
+            },
+            timeout=8,
+        )
+        resp.raise_for_status()
+        splits = resp.json().get("stats", [{}])[0].get("splits", [])
+        if splits:
+            s = splits[0].get("stat", {})
+            ip_str = str(s.get("inningsPitched", "0.0"))
+            try:
+                ip = float(ip_str)
+            except ValueError:
+                ip = 0.0
+            return {
+                "hr_allowed": int(s.get("homeRuns", 0)),
+                "ip":         ip,
+            }
+    except Exception:
+        pass
+    return {"hr_allowed": 0, "ip": 0.0}
+
+
+# ── Season ISO leaderboard (one call, covers all batters) ────────────────────
+
+def get_batter_iso_stats(year: int, min_pa: int = 5) -> pd.DataFrame:
+    """
+    Returns a DataFrame with player_id and iso (SLG - AVG) for the given season.
+    Uses statcast_batter_expected_stats — one single API call for all batters.
+    Far more efficient than per-player raw Statcast pulls.
+    """
+    if pb is None:
+        raise RuntimeError("pybaseball not installed.")
+    df = pb.statcast_batter_expected_stats(year, minPA=min_pa)
+    df = df[["player_id", "slg", "ba"]].dropna()
+    df["iso"] = (df["slg"] - df["ba"]).clip(lower=0.0).round(4)
+    return df[["player_id", "iso"]]
+
+
+# ── Statcast batter leaderboard for batters ──────────────────────────────────
 
 def get_statcast_batter_stats(year: int, min_bbe: int = 5) -> pd.DataFrame:
     """
